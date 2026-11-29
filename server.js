@@ -4,6 +4,8 @@ const os = require("os");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
+const { Readable } = require("stream");
+const { pipeline } = require("stream/promises");
 const execFileAsync = promisify(execFile);
 const express = require("express");
 const session = require("express-session");
@@ -289,6 +291,82 @@ app.get("/api/clients/:slug/raw-media", requireLogin, async (req, res) => {
     const urlMap = await signPathsBatch("raw-media", data.map(row => row.storage_path));
     const withUrls = data.map(row => ({ ...row, url: urlMap[row.storage_path] || null }));
     res.json({ client, media: withUrls });
+});
+
+// Per-item B-roll download (Josh, 2026-11-28: every picture and video under
+// every company needs a real Download that works on a phone, not just a
+// desktop). The bucket is private and its signed URLs are cross-origin, so
+// <a download> on them is ignored and iPhone Safari just opens a preview.
+// This route is same-origin, login-protected, and re-checks company access
+// on the row itself (same as delete/move) -- a user can only pull footage for
+// a company they're scoped to. It streams the original file straight from
+// Storage (never buffered in memory, so big videos are fine) with
+// Content-Disposition: attachment, which is what makes phones and desktops
+// actually save it. Read-only: never modifies the row or the file.
+const BROLL_MIME_BY_EXT = {
+    ".mp4": "video/mp4", ".m4v": "video/x-m4v", ".mov": "video/quicktime", ".webm": "video/webm", ".3gp": "video/3gpp",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+    ".gif": "image/gif", ".heic": "image/heic", ".heif": "image/heif",
+};
+
+function brollDownloadFilename(row, clientSlug) {
+    const fromPath = path.extname(row.storage_path || "").replace(/[^.a-zA-Z0-9]/g, "").toLowerCase();
+    const ext = fromPath && fromPath.length <= 6 ? fromPath : (row.media_type === "video" ? ".mp4" : ".jpg");
+    const day = row.received_at ? String(row.received_at).slice(0, 10) : "undated";
+    const safeSlug = String(clientSlug || "broll").replace(/[^a-zA-Z0-9-]/g, "");
+    return `${safeSlug}-broll-${day}-${String(row.id).slice(0, 8)}${ext}`;
+}
+
+app.get("/api/raw-media/:id/download", requireLogin, async (req, res) => {
+    const clients = await clientsVisibleTo(req.session.user);
+
+    const { data: row, error: findErr } = await supabase
+        .from("raw_media").select("id, client_id, media_type, storage_path, received_at")
+        .eq("id", req.params.id).maybeSingle();
+    if (findErr || !row) return res.status(404).json({ error: "not found" });
+    const client = clients.find(c => c.id === row.client_id);
+    if (!client) return res.status(403).json({ error: "no access to this client" });
+
+    const { data: signed, error: signErr } = await supabase.storage
+        .from("raw-media").createSignedUrl(row.storage_path, 300);
+    if (signErr || !signed) return res.status(502).json({ error: "couldn't reach the file in storage" });
+
+    let upstream;
+    try {
+        // identity: keep Storage from gzipping, so Content-Length passes
+        // through and phones show real download progress.
+        upstream = await fetch(signed.signedUrl, { headers: { "Accept-Encoding": "identity" } });
+    } catch (err) {
+        return res.status(502).json({ error: "couldn't reach the file in storage" });
+    }
+    if (!upstream.ok || !upstream.body) return res.status(502).json({ error: "couldn't fetch the file from storage" });
+
+    const filename = brollDownloadFilename(row, client.slug);
+    // Some older intake uploads were stored labeled text/plain; a phone told
+    // "text/plain" may mangle the save, so only trust a real image/video type
+    // and otherwise go by the file's extension.
+    const upstreamType = (upstream.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const contentType = /^(video|image)\//.test(upstreamType)
+        ? upstreamType
+        : (BROLL_MIME_BY_EXT[path.extname(filename).toLowerCase()] || (row.media_type === "video" ? "video/mp4" : "image/jpeg"));
+    res.setHeader("Content-Type", contentType);
+    const len = upstream.headers.get("content-length");
+    if (len) res.setHeader("Content-Length", len);
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+
+    try {
+        await pipeline(Readable.fromWeb(upstream.body), res);
+    } catch (err) {
+        // Usually just the user cancelling the download mid-transfer.
+        if (!res.headersSent) {
+            res.removeHeader("Content-Length");
+            res.removeHeader("Content-Disposition");
+            res.status(502).end();
+        }
+        else res.destroy();
+    }
 });
 
 // Deletes a raw B-roll clip for real -- the Storage file and the row both,

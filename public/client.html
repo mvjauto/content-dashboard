@@ -2,14 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Raw Footage — Content Dashboard</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 40px auto; color: #222; }
+  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 12px; color: #222; }
   h1 { font-size: 20px; margin-top: 12px; }
   .card { border: 1px solid #ddd; border-radius: 6px; padding: 12px; margin-bottom: 14px; }
   .card video, .card img { max-width: 120px; border-radius: 4px; display: block; margin-bottom: 8px; }
   .meta { font-size: 12px; color: #888; }
   .caption { margin-top: 6px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .dl-btn { display: inline-block; background: #2d6b48; color: white; text-decoration: none; font-size: 14px;
+            font-weight: 600; padding: 8px 14px; border-radius: 6px; }
+  .dl-btn:active { opacity: .8; }
 
   .topbar { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #ddd; padding-bottom: 12px; }
   .tabs { display: flex; gap: 6px; }
@@ -52,6 +57,7 @@
 </div>
 <div id="media"></div>
 
+<script src="/broll-card.js"></script>
 <script>
 const slug = new URLSearchParams(location.search).get("slug");
 const attachToConcept = new URLSearchParams(location.search).get("attachToConcept");
@@ -116,27 +122,12 @@ async function load() {
     if (!allClients.length) allClients = await (await fetch("/api/clients")).json();
     document.getElementById("title").textContent = `${client.name} — Raw footage (${media.length})`;
     if (attachToConcept) document.getElementById("attachBanner").style.display = "block";
-    document.getElementById("media").innerHTML = media.length ? media.map(m => `
-        <div class="card">
-            ${m.url
-                ? (m.media_type === "video"
-                    ? `<video data-src="${m.url}" controls></video>`
-                    : `<img src="${m.url}" loading="lazy">`)
-                : "<p>(couldn't load media)</p>"}
-            ${attachToConcept
-                ? `<button onclick="attachClip('${m.id}')" style="margin-top:8px;">Attach to concept</button>`
-                : `<button onclick="createPost('${m.id}')" style="margin-top:8px;">Create Post</button>
-                   <button onclick="del('${m.id}')" style="margin-top:8px; background:#fde8e8; border:1px solid #e0a0a0; border-radius:4px; padding:4px 10px; cursor:pointer;">Delete</button>`}
-            ${m.url ? `<button onclick="downloadMedia('${m.url}', '${m.media_type}', '${m.id}')" style="margin-top:8px;">Download</button>` : ""}
-            <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #ddd;">
-                <select id="moveSelect-${m.id}" style="font-size:12px; padding:4px;">
-                    ${allClients.filter(c => c.id !== client.id).map(c => `<option value="${c.id}">${c.name}</option>`).join("")}
-                </select>
-                <button onclick="moveClip('${m.id}')" style="font-size:12px; padding:4px 10px;">Move to company</button>
-                <span id="moveMsg-${m.id}" style="font-size:12px; margin-left:6px;"></span>
-            </div>
-        </div>
-    `).join("") : "<p>Nothing here yet.</p>";
+    // Every item -- existing or newly arrived -- renders through the shared
+    // template in broll-card.js, which always includes its own Download button.
+    const ctx = { client, allClients, attachToConcept };
+    document.getElementById("media").innerHTML = media.length
+        ? media.map(m => renderBrollCard(m, ctx)).join("")
+        : "<p>Nothing here yet.</p>";
     lazyVideos(document.getElementById("media"));
 }
 
@@ -151,24 +142,6 @@ async function moveClip(id) {
     });
     if (!res.ok) { msg.textContent = "Failed: " + (await res.json()).error; return; }
     load();
-}
-
-async function downloadMedia(url, mediaType, id) {
-    // A plain <a download> is ignored cross-origin (the signed URL points at
-    // Supabase's own domain, not this one), so pull the file as a blob and
-    // download that instead -- works regardless of origin.
-    const res = await fetch(url);
-    if (!res.ok) { alert("Couldn't download that file."); return; }
-    const blob = await res.blob();
-    const blobUrl = URL.createObjectURL(blob);
-    const ext = mediaType === "video" ? "mp4" : "jpg";
-    const a = document.createElement("a");
-    a.href = blobUrl;
-    a.download = `${slug}-${id}.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(blobUrl);
 }
 
 async function del(id) {

@@ -117,7 +117,7 @@
 
   <section id="section-broll" style="display:none;">
     <h2>Raw footage (B-roll)</h2>
-    <p style="color:#888; font-size:13px;">Broken out per client — as admin you see all of them.</p>
+    <p style="color:#888; font-size:13px;">Broken out per client — as admin you see all of them. Tap a company to see every picture and video; each one has its own Download button.</p>
     <div id="rawMedia"></div>
   </section>
 
@@ -764,7 +764,7 @@ async function loadRawMedia() {
     const counts = await (await fetch("/api/raw-media")).json();
     document.getElementById("rawMedia").innerHTML = counts.length ? counts.map(c => `
         <a class="card" style="display:block; text-decoration:none; color:inherit;" href="/client.html?slug=${c.slug}">
-            <strong>${c.name}</strong> — ${c.count} clip${c.count === 1 ? "" : "s"}
+            <strong>${c.name}</strong> — ${c.count} clip${c.count === 1 ? "" : "s"} <span style="color:#2d6b48; font-size:13px;">· View &amp; download &rarr;</span>
         </a>
     `).join("") : "<p>Nothing in any bin yet.</p>";
 }
