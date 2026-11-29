@@ -56,6 +56,7 @@
   Picking footage for a concept — click "Attach to concept" on whichever clip fits, or <a href="/">go back</a> without picking anything.
 </div>
 <div id="media"></div>
+<button id="loadMore" onclick="loadMore()" style="display:none; margin:6px 0 30px; padding:10px 18px; font-size:14px; border:1px solid #ccc; border-radius:6px; background:#f7f7f7; cursor:pointer;"></button>
 
 <script src="/broll-card.js"></script>
 <script>
@@ -111,24 +112,61 @@ async function loadMe() {
 }
 
 let allClients = [];
+let loadedCount = 0;
+let totalCount = 0;
+let pageCtx = null;
+
+function renderMoreButton() {
+    const btn = document.getElementById("loadMore");
+    const left = totalCount - loadedCount;
+    btn.style.display = left > 0 ? "inline-block" : "none";
+    btn.disabled = false;
+    btn.textContent = `Show older (${left} more)`;
+}
+
+async function fetchPage(offset) {
+    const res = await fetch(`/api/clients/${slug}/raw-media?offset=${offset}`);
+    if (!res.ok) return null;
+    return res.json();
+}
+
+// Every item -- existing or newly arrived -- renders through the shared
+// template in broll-card.js, which always includes its own Download button.
+function appendCards(media, replace) {
+    const root = document.getElementById("media");
+    const html = media.map(m => renderBrollCard(m, pageCtx)).join("");
+    if (replace) root.innerHTML = html || "<p>Nothing here yet.</p>";
+    else root.insertAdjacentHTML("beforeend", html);
+    lazyVideos(root);
+}
 
 async function load() {
-    const res = await fetch(`/api/clients/${slug}/raw-media`);
-    if (!res.ok) {
+    const page = await fetchPage(0);
+    if (!page) {
         document.getElementById("media").textContent = "No access, or not signed in.";
         return;
     }
-    const { client, media } = await res.json();
+    const { client, media, total } = page;
     if (!allClients.length) allClients = await (await fetch("/api/clients")).json();
-    document.getElementById("title").textContent = `${client.name} — Raw footage (${media.length})`;
+    pageCtx = { client, allClients, attachToConcept };
+    loadedCount = media.length;
+    totalCount = total;
+    document.getElementById("title").textContent = `${client.name} — Raw footage (${total})`;
     if (attachToConcept) document.getElementById("attachBanner").style.display = "block";
-    // Every item -- existing or newly arrived -- renders through the shared
-    // template in broll-card.js, which always includes its own Download button.
-    const ctx = { client, allClients, attachToConcept };
-    document.getElementById("media").innerHTML = media.length
-        ? media.map(m => renderBrollCard(m, ctx)).join("")
-        : "<p>Nothing here yet.</p>";
-    lazyVideos(document.getElementById("media"));
+    appendCards(media, true);
+    renderMoreButton();
+}
+
+async function loadMore() {
+    const btn = document.getElementById("loadMore");
+    btn.disabled = true;
+    btn.textContent = "Loading...";
+    const page = await fetchPage(loadedCount);
+    if (!page) { btn.disabled = false; btn.textContent = "Couldn't load -- try again"; return; }
+    appendCards(page.media, false);
+    loadedCount += page.media.length;
+    totalCount = page.total;
+    renderMoreButton();
 }
 
 async function moveClip(id) {

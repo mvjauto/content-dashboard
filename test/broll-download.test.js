@@ -51,6 +51,8 @@ test("every item in a mixed list gets its own button", () => {
 test("client.html renders the list through the shared template, with no leftover second download control", () => {
     const page = fs.readFileSync(path.join(__dirname, "..", "public", "client.html"), "utf8");
     assert.match(page, /<script src="\/broll-card\.js"><\/script>/);
-    assert.match(page, /media\.map\(m => renderBrollCard\(m, ctx\)\)/);
+    assert.match(page, /media\.map\(m => renderBrollCard\(m, pageCtx\)\)/);
+    // Older pages (past the first 150) go through the same template.
+    assert.match(page, /appendCards\(page\.media, false\)/);
     assert.doesNotMatch(page, /downloadMedia/);
 });

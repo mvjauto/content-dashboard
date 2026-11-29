@@ -280,17 +280,22 @@ app.get("/api/clients/:slug/raw-media", requireLogin, async (req, res) => {
     const client = clients.find(c => c.slug === req.params.slug);
     if (!client) return res.status(403).json({ error: "no access to this client" });
 
-    const { data, error } = await supabase
+    // ?offset=N pages past the newest LIST_LIMIT (added 2026-11-28: 811
+    // Assist passed 150 clips, so everything older was unreachable -- no way
+    // to see or download it). Same page size and ordering as before; no
+    // offset = exactly the old first page.
+    const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+    const { data, error, count } = await supabase
         .from("raw_media")
-        .select("*")
+        .select("*", { count: "exact" })
         .eq("client_id", client.id)
         .order("received_at", { ascending: false })
-        .limit(LIST_LIMIT);
+        .range(offset, offset + LIST_LIMIT - 1);
     if (error) return res.status(500).json({ error: error.message });
 
     const urlMap = await signPathsBatch("raw-media", data.map(row => row.storage_path));
     const withUrls = data.map(row => ({ ...row, url: urlMap[row.storage_path] || null }));
-    res.json({ client, media: withUrls });
+    res.json({ client, media: withUrls, total: count == null ? withUrls.length : count, offset });
 });
 
 // Per-item B-roll download (Josh, 2026-11-28: every picture and video under
