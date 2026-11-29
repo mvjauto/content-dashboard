@@ -13,6 +13,7 @@ const pgSession = require("connect-pg-simple")(session);
 const { Pool } = require("pg");
 const bcrypt = require("bcrypt");
 const multer = require("multer");
+const { sessionOptions, requireLogin, createLoginHandler } = require("./auth");
 const { createClient } = require("@supabase/supabase-js");
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
@@ -76,18 +77,7 @@ const app = express();
 app.set("trust proxy", 1);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
-app.use(session({
-    store: new pgSession({ pool: sessionPool, createTableIfMissing: true }),
-    secret: process.env.SESSION_SECRET,
-    resave: false,
-    saveUninitialized: false,
-    cookie: { httpOnly: true, secure: process.env.NODE_ENV === "production" },
-}));
-
-function requireLogin(req, res, next) {
-    if (!req.session.user) return res.status(401).json({ error: "not logged in" });
-    next();
-}
+app.use(session(sessionOptions(new pgSession({ pool: sessionPool, createTableIfMissing: true }))));
 
 function requireOwner(req, res, next) {
     if (!req.session.user || req.session.user.role !== "owner") return res.status(403).json({ error: "owner only" });
@@ -126,15 +116,11 @@ async function clientsWithCalendarAccess(user) {
 
 app.get("/health", (req, res) => res.json({ ok: true }));
 
-app.post("/api/login", async (req, res) => {
-    const { email, password } = req.body;
+// Session is saved before replying -- see createLoginHandler in auth.js.
+app.post("/api/login", createLoginHandler(async email => {
     const { data: user } = await supabase.from("users").select("*").eq("email", email).single();
-    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
-        return res.status(401).json({ error: "invalid email or password" });
-    }
-    req.session.user = { id: user.id, email: user.email, name: user.name, role: user.role };
-    res.json({ ok: true, user: req.session.user });
-});
+    return user;
+}));
 
 app.post("/api/logout", (req, res) => {
     req.session.destroy(() => res.json({ ok: true }));
