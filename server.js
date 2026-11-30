@@ -1785,12 +1785,17 @@ async function sendScheduledPostToUploadPost(scheduledPostId) {
         return markSendFailed(scheduledPostId, sched.platform, "couldn't fetch the finished video: " + dlErr.message);
     }
 
-    const caption = sched.posts.caption_final || sched.posts.caption_draft || "";
+    // YouTube rejects a title over 100 characters -- caught 2026-11-30
+    // when a real send failed with a 240-character caption. Every other
+    // platform here takes a much longer caption, so this only clips for
+    // YouTube specifically, not the shared caption text itself.
+    let title = sched.posts.caption_final || sched.posts.caption_draft || "";
+    if (sched.platform === "youtube" && title.length > 100) title = title.slice(0, 100);
     const form = new FormData();
     form.append("user", account.upload_post_profile);
     form.append("platform[]", sched.platform);
     form.append("video", fileBlob, "post.mp4");
-    form.append("title", caption);
+    form.append("title", title);
     form.append("scheduled_date", `${sched.scheduled_date}T${sched.scheduled_time}:00`);
     form.append("timezone", "America/Chicago");
 
