@@ -1436,7 +1436,8 @@ function renderCalGrid() {
                         ${s.upload_post_status === "scheduled"
                             ? `<div style="color:#2d6b48; font-size:10px;">✓ sent to upload-post</div>`
                             : s.upload_post_status === "failed"
-                                ? `<div style="color:#c0392b; font-size:10px;" title="${(s.upload_post_error || "").replace(/"/g,'&quot;')}">✗ failed</div>`
+                                ? `<div style="color:#c0392b; font-size:10px;" title="${(s.upload_post_error || "").replace(/"/g,'&quot;')}">✗ failed</div>
+                                   <button onclick="event.stopPropagation(); sendToUploadPost('${s.id}')" style="font-size:10px; padding:1px 4px; margin-top:2px;">Retry</button>`
                                 : `<button onclick="event.stopPropagation(); sendToUploadPost('${s.id}')" style="font-size:10px; padding:1px 4px; margin-top:2px;">Send</button>`}
                     </div>
                 `).join("")}
