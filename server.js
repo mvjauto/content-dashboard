@@ -15,6 +15,7 @@ const bcrypt = require("bcrypt");
 const multer = require("multer");
 const { sessionOptions, requireLogin, createLoginHandler } = require("./auth");
 const { createClient } = require("@supabase/supabase-js");
+const { createBulkApproveHandler } = require("./bulk-approve");
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
 
@@ -685,6 +686,11 @@ app.post("/api/posts/:id/approve", requireLogin, async (req, res) => {
     if (error) return res.status(500).json({ error: error.message });
     res.json({ ok: true });
 });
+
+// Bulk version of the above for the queue's "Approve Selected" -- body
+// { ids: [...] }, replies { ok, count, approved: [...], skipped: [...] }.
+// See bulk-approve.js for the guards.
+app.post("/api/posts/bulk-approve", requireLogin, createBulkApproveHandler(supabase, clientsVisibleTo));
 
 // The human-judgment step: picking the section of raw footage that's
 // actually usable, and cropping it, happens here -- before any automated

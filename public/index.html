@@ -108,6 +108,11 @@
   <section id="section-queue" style="display:none;">
     <h2>Approval queue</h2>
     <div id="queueCompanyTabs" style="margin-bottom:14px; display:flex; flex-wrap:wrap; gap:6px;"></div>
+    <div id="bulkApproveBar" style="display:none; margin-bottom:12px; align-items:center; gap:10px; flex-wrap:wrap;">
+      <label style="font-size:13px;"><input type="checkbox" id="selectAllPosts" onchange="toggleSelectAllPosts(this.checked)" style="display:inline; width:auto; margin:0 4px 0 0;">Select all</label>
+      <button id="approveSelectedBtn" onclick="approveSelected()" disabled>Approve Selected (0)</button>
+      <span id="bulkApproveMsg" style="font-size:13px; color:#2d6b48;"></span>
+    </div>
     <div id="posts"></div>
     <div style="margin-top:14px;">
       <button onclick="togglePostsArchived()" id="postsArchivedToggle" style="font-size:12px; background:none; border:1px solid #ccc; border-radius:4px; padding:4px 10px; cursor:pointer;">Show approved/already scheduled</button>
@@ -425,9 +430,12 @@ const trimState = {}; // postId -> { start, end, duration }
 
 const isImage = p => p.raw_media && p.raw_media.media_type === "image";
 
-function postCardHtml(p) {
+// selectable: only the active queue passes true -- that's where the bulk
+// "Approve Selected" checkboxes live, not the archived section.
+function postCardHtml(p, selectable = false) {
     return `
         <div class="card">
+            ${selectable ? `<label style="font-size:12px; color:#555; display:block; margin-bottom:4px;"><input type="checkbox" class="bulk-select" value="${p.id}" onchange="updateBulkApproveBar()" style="display:inline; width:auto; margin:0 4px 0 0;">Select</label>` : ""}
             <div class="client">${p.clients ? p.clients.name : ""}</div>
             <span class="status ${p.status}">${p.status}</span>
             ${p.edited_media_path ? `<div style="font-size:11px; color:#2d6b48; margin-top:6px;">${isImage(p) ? "cropped" : "trimmed"} cut</div>` : ""}
@@ -540,11 +548,13 @@ async function loadPosts() {
     const archived = posts.filter(p => p.status !== "needs_review" || p.isScheduled);
 
     document.getElementById("posts").innerHTML = active.length
-        ? active.map(postCardHtml).join("")
+        ? active.map(p => postCardHtml(p, true)).join("")
         : "<p>Nothing waiting on review.</p>";
+    document.getElementById("bulkApproveBar").style.display = active.length ? "flex" : "none";
+    updateBulkApproveBar();
 
     document.getElementById("postsArchived").innerHTML = archived.length
-        ? archived.map(postCardHtml).join("")
+        ? archived.map(p => postCardHtml(p)).join("")
         : "<p>None yet.</p>";
     document.getElementById("postsArchivedToggle").textContent =
         `${document.getElementById("postsArchived").style.display === "none" ? "Show" : "Hide"} approved/already scheduled (${archived.length})`;
@@ -772,6 +782,53 @@ async function loadRawMedia() {
 async function approve(id) {
     await fetch(`/api/posts/${id}/approve`, { method: "POST" });
     loadPosts();
+}
+
+// Bulk approve (2026-12-16): the checkboxes on active queue cards feed one
+// POST /api/posts/bulk-approve -- same server-side write as approve() above.
+function selectedPostIds() {
+    return [...document.querySelectorAll("#posts .bulk-select:checked")].map(cb => cb.value);
+}
+
+function updateBulkApproveBar() {
+    const boxes = document.querySelectorAll("#posts .bulk-select");
+    const n = selectedPostIds().length;
+    const btn = document.getElementById("approveSelectedBtn");
+    btn.textContent = `Approve Selected (${n})`;
+    btn.disabled = n === 0;
+    const all = document.getElementById("selectAllPosts");
+    all.checked = boxes.length > 0 && n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+}
+
+function toggleSelectAllPosts(checked) {
+    document.querySelectorAll("#posts .bulk-select").forEach(cb => { cb.checked = checked; });
+    updateBulkApproveBar();
+}
+
+async function approveSelected() {
+    const ids = selectedPostIds();
+    if (!ids.length) return;
+    if (!confirm(`Approve ${ids.length} video${ids.length === 1 ? "" : "s"}? They'll move out of the queue and onto the Calendar.`)) return;
+    const msg = document.getElementById("bulkApproveMsg");
+    const btn = document.getElementById("approveSelectedBtn");
+    btn.disabled = true;
+    msg.style.color = "#555";
+    msg.textContent = "Approving...";
+    const res = await fetch("/api/posts/bulk-approve", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        msg.style.color = "#c0392b";
+        msg.textContent = "Bulk approve failed: " + (data.error || res.status);
+        updateBulkApproveBar();
+        return;
+    }
+    msg.style.color = "#2d6b48";
+    msg.textContent = `Approved ${data.count} video${data.count === 1 ? "" : "s"}`
+        + (data.skipped && data.skipped.length ? ` (${data.skipped.length} skipped -- already approved or not yours)` : "");
+    await loadPosts();
 }
 
 function renderLearningClientSelect() {
