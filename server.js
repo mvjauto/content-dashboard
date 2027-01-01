@@ -16,6 +16,7 @@ const multer = require("multer");
 const { sessionOptions, requireLogin, createLoginHandler } = require("./auth");
 const { createClient } = require("@supabase/supabase-js");
 const { createBulkApproveHandler } = require("./bulk-approve");
+const { createListPostsHandler, fetchAllPages } = require("./posts-list");
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
 
@@ -565,38 +566,13 @@ app.post("/api/raw-media/:id/create-post", requireLogin, async (req, res) => {
 });
 
 // The approval queue -- nothing here publishes until a human flips it to approved.
-app.get("/api/posts", requireLogin, async (req, res) => {
-    const clients = await clientsVisibleTo(req.session.user);
-    const clientIds = clients.map(c => c.id);
-    const { data, error } = await supabase
-        .from("posts")
-        .select("*, raw_media(storage_path, media_type), clients(name)")
-        .in("client_id", clientIds)
-        .order("created_at", { ascending: false })
-        .limit(LIST_LIMIT);
-    if (error) return res.status(500).json({ error: error.message });
-
-    // Flags which posts already have a real scheduled_posts row, same
-    // pattern as Concepts' hasPost and Calendar's archived-picker split --
-    // lets the Queue tab stop showing a post as "needs attention" once it's
-    // actually on the calendar, instead of piling up indefinitely.
-    const { data: scheduledRows } = await supabase
-        .from("scheduled_posts").select("post_id").in("client_id", clientIds);
-    const scheduledPostIds = new Set((scheduledRows || []).map(r => r.post_id));
-
-    // A caption without the clip it goes with isn't reviewable -- sign the
-    // URL here so the approval card can actually show the footage. Once a
-    // post has a human-trimmed cut, that's what shows -- never the raw clip.
-    const showPathFor = (post) => post.finished_media_path || post.edited_media_path || (post.raw_media && post.raw_media.storage_path);
-    const urlMap = await signPathsBatch("raw-media", data.map(showPathFor));
-    const withUrls = data.map(post => {
-        const isScheduled = scheduledPostIds.has(post.id);
-        const showPath = showPathFor(post);
-        if (!showPath) return { ...post, isScheduled };
-        return { ...post, media_url: urlMap[showPath] || null, isScheduled };
-    });
-    res.json(withUrls);
-});
+// Every post for every visible company (no global 150 cap any more -- that cap
+// is what hid older 811 posts; see posts-list.js), each flagged isScheduled
+// if it already has a scheduled_posts row, with a signed URL for its current
+// cut. Optional ?client=<slug> narrows to one company.
+app.get("/api/posts", requireLogin, createListPostsHandler({
+    supabase, clientsVisibleTo, signPaths: paths => signPathsBatch("raw-media", paths),
+}));
 
 // Delete a post outright -- the raw clip in raw_media is untouched by
 // default (it's the reusable B-roll bin), only this post's own edited/
@@ -1651,13 +1627,20 @@ app.get("/api/scheduled-posts", requireLogin, async (req, res) => {
     const clients = await clientsWithCalendarAccess(req.session.user);
     const clientIds = clients.map(c => c.id);
 
-    const { data, error } = await supabase
-        .from("scheduled_posts")
-        .select("*, clients(name, slug), posts(caption_draft, caption_final, finished_media_path, edited_media_path, raw_media_id)")
-        .in("client_id", clientIds)
-        .order("scheduled_date", { ascending: true });
-    if (error) return res.status(500).json({ error: error.message });
-    res.json(data);
+    // Paged past Supabase's max-rows cap (2027-01-01): the Calendar uses this
+    // list to decide which approved posts are still unscheduled, so a
+    // truncated list would wrongly offer already-scheduled posts again.
+    try {
+        const data = await fetchAllPages(() => supabase
+            .from("scheduled_posts")
+            .select("*, clients(name, slug), posts(caption_draft, caption_final, finished_media_path, edited_media_path, raw_media_id)")
+            .in("client_id", clientIds)
+            .order("scheduled_date", { ascending: true })
+            .order("id", { ascending: true }));
+        res.json(data);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
 app.post("/api/scheduled-posts", requireLogin, async (req, res) => {

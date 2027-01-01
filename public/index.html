@@ -533,7 +533,9 @@ function renderQueueCompanyTabs() {
 }
 
 async function loadPosts() {
-    const all = await (await fetch("/api/posts")).json();
+    // With a company picked, ask the server for just that company's posts
+    // (every one of them, all statuses) instead of the whole list.
+    const all = await (await fetch(queueFilterSlug ? `/api/posts?client=${encodeURIComponent(queueFilterSlug)}` : "/api/posts")).json();
     const filterClient = queueFilterSlug ? myClients.find(c => c.slug === queueFilterSlug) : null;
     const posts = filterClient ? all.filter(p => p.client_id === filterClient.id) : all;
 
@@ -1363,7 +1365,7 @@ async function loadCalendar() {
     calScheduled = slug ? all.filter(s => s.clients && s.clients.slug === slug) : all;
 
     const client = myClients.find(c => c.slug === slug);
-    const posts = client ? await (await fetch("/api/posts")).json() : [];
+    const posts = client ? await (await fetch(`/api/posts?client=${encodeURIComponent(client.slug)}`)).json() : [];
     const usedPostIds = new Set(calScheduled.map(s => s.post_id));
     const candidates = posts.filter(p => p.client_id === (client ? client.id : null) && (p.status === "approved" || p.finished_media_path));
     const eligible = candidates.filter(p => !usedPostIds.has(p.id));
